@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kalkulator Perbelanjaan Berkelas</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 10px;
+        }
+        @media print {
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            body { background-color: white; padding: 0; }
+            .card-container { shadow: none; border: none; width: 100%; max-width: 100%; }
+            .class-section { page-break-inside: avoid; margin-bottom: 2rem; }
+        }
+        .print-only { display: none; }
+        .loading-spinner {
+            border: 2px solid currentColor;
+            border-top: 2px solid transparent;
+            border-radius: 50%;
+            width: 16px;
+            height: 16px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-3xl mx-auto bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-100 card-container">
+        <!-- Header & Grand Total -->
+        <div class="bg-indigo-700 p-8 text-white">
+            <div class="flex justify-between items-start">
+                <div>
+                    <h1 class="text-2xl font-bold">Laporan Perbelanjaan</h1>
+                    <p class="text-indigo-200 text-sm mt-1">Sinkronisasi Google Sheets Dua-Hala</p>
+                </div>
+                <div class="text-right">
+                    <p class="text-xs font-semibold uppercase tracking-widest text-indigo-300">Jumlah Besar</p>
+                    <div id="grand-total" class="text-3xl font-black">RM 0.00</div>
+                    <div class="flex gap-2 mt-4 justify-end no-print">
+                        <button id="pull-btn" onclick="fetchFromCloud()" class="px-4 py-2 bg-emerald-500/20 hover:bg-emerald-500/40 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1">
+                            <span id="pull-icon">🔄</span> Muat dari Cloud
+                        </button>
+                        <button onclick="clearAllData()" class="px-4 py-2 bg-red-500/20 hover:bg-red-500/40 rounded-lg text-[10px] font-bold transition-all">
+                            Padam Lokal
+                        </button>
+                        <button onclick="window.print()" class="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-lg text-xs font-bold transition-all flex items-center gap-2">
+                            Cetak
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Class Tabs -->
+        <div class="no-print bg-gray-50 border-b border-gray-200 px-6 pt-4 flex gap-2 overflow-x-auto custom-scrollbar">
+            <div id="class-tabs-container" class="flex gap-2"></div>
+            <button onclick="showAddClassPrompt()" class="px-4 py-2 mb-2 bg-indigo-600 text-white rounded-t-xl font-bold text-sm hover:bg-indigo-700 transition-colors flex items-center gap-1 shadow-sm whitespace-nowrap">
+                <span>+</span> Tambah Kelas
+            </button>
+        </div>
+
+        <!-- Main Content -->
+        <div id="main-content" class="no-print p-6 grid grid-cols-1 md:grid-cols-2 gap-8 hidden">
+            <!-- Form Section -->
+            <div class="space-y-4">
+                <h3 class="font-bold text-gray-800 flex items-center gap-2">
+                    <span class="w-2 h-6 bg-indigo-500 rounded-full"></span>
+                    Tambah Belanja: <span id="active-class-title" class="text-indigo-600"></span>
+                </h3>
+                
+                <div>
+                    <label class="block text-xs font-bold text-gray-500 uppercase mb-1">Nama Item</label>
+                    <input type="text" id="item-name" placeholder="Contoh: Susu Anak" 
+                        class="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
+                </div>
+                
+                <div>
+                    <label class="block text-xs font-bold text-gray-500 uppercase mb-1">Amaun (RM)</label>
+                    <input type="number" id="item-amount" placeholder="0.00" step="0.01"
+                        class="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
+                </div>
+
+                <button id="save-btn" onclick="addItem()" 
+                    class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl transition-all shadow-lg flex items-center justify-center gap-2">
+                    <span>Simpan & Hantar</span>
+                </button>
+                <p id="sync-status" class="text-[10px] text-center text-gray-400 italic"></p>
+            </div>
+
+            <!-- List Section -->
+            <div class="flex flex-col">
+                <div class="flex justify-between items-end mb-4">
+                    <h3 class="font-bold text-gray-800 text-sm uppercase tracking-wide">Senarai Perbelanjaan</h3>
+                    <div id="class-subtotal" class="text-sm font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-lg">RM 0.00</div>
+                </div>
+                <div id="expense-list" class="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2 min-h-[100px]"></div>
+            </div>
+        </div>
+
+        <!-- Print View -->
+        <div class="print-only p-8">
+            <h2 class="text-xl font-bold text-gray-800 border-b-2 border-gray-100 pb-2 mb-6 uppercase tracking-widest">Ringkasan Perbelanjaan</h2>
+            <div id="print-data-container"></div>
+            <div class="mt-10 pt-6 border-t border-gray-200 text-center text-gray-400 text-xs italic">
+                Laporan ini dijana secara digital pada <span id="print-date"></span>
+            </div>
+        </div>
+
+        <!-- Empty State -->
+        <div id="empty-state" class="no-print p-20 text-center flex flex-col items-center justify-center">
+            <div class="w-20 h-20 bg-indigo-50 text-indigo-300 rounded-full flex items-center justify-center mb-4">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                </svg>
+            </div>
+            <h2 class="text-xl font-bold text-gray-800">Tiada Data Tersimpan</h2>
+            <p class="text-gray-500 text-sm mt-2">Cipta kelas baru atau muat data dari Google Sheets.</p>
+            <button onclick="showAddClassPrompt()" class="mt-6 px-8 py-3 bg-indigo-600 text-white font-bold rounded-xl shadow-lg hover:bg-indigo-700">
+                + Cipta Kelas Baru
+            </button>
+        </div>
+    </div>
+
+    <!-- Modal Tambah Kelas -->
+    <div id="class-modal" class="hidden fixed inset-0 bg-indigo-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50 no-print">
+        <div class="bg-white p-8 rounded-3xl max-w-sm w-full shadow-2xl text-center">
+            <h3 class="text-xl font-bold text-gray-800 mb-2">Tambah Kelas Baru</h3>
+            <input type="text" id="new-class-name" placeholder="Nama Kelas" class="w-full p-4 bg-gray-50 border border-gray-200 rounded-2xl mb-6 outline-none font-semibold focus:ring-2 focus:ring-indigo-500">
+            <div class="flex gap-3">
+                <button onclick="closeClassModal()" class="flex-1 py-3 font-bold text-gray-500 hover:bg-gray-100 rounded-xl transition-colors">Batal</button>
+                <button onclick="addNewClass()" class="flex-1 py-3 bg-indigo-600 text-white font-bold rounded-xl shadow-lg hover:bg-indigo-700 transition-colors">Cipta</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // URL WEB APP ANDA TELAH DIMASUKKAN
+        const SCRIPT_URL = "https://script.google.com/a/macros/moe-dl.edu.my/s/AKfycbzN-CN5rEOp8sHza24SuFFRpymbBkCu5PrfTUnXW2lCIGLsl8yF2RRL7LV7q3LjJiwj/exec"; 
+
+        let data = JSON.parse(localStorage.getItem('expenseData')) || {};
+        let activeClass = localStorage.getItem('activeClass') || null;
+
+        function saveDataLocally() {
+            localStorage.setItem('expenseData', JSON.stringify(data));
+            localStorage.setItem('activeClass', activeClass);
+        }
+
+        async function fetchFromCloud() {
+            if (!SCRIPT_URL) {
+                alert("URL Script tidak dijumpai.");
+                return;
+            }
+
+            const btn = document.getElementById('pull-btn');
+            const icon = document.getElementById('pull-icon');
+            btn.disabled = true;
+            icon.innerHTML = `<div class="loading-spinner inline-block"></div>`;
+            
+            try {
+                const response = await fetch(SCRIPT_URL);
+                const cloudData = await response.json();
+                
+                if (Object.keys(cloudData).length > 0) {
+                    data = cloudData; 
+                    const keys = Object.keys(data);
+                    if (!activeClass || !data[activeClass]) activeClass = keys[0];
+                    saveDataLocally();
+                    updateUI();
+                    alert("Data berjaya dimuat turun dari Google Sheets!");
+                } else {
+                    alert("Tiada data dijumpai di Google Sheets.");
+                }
+            } catch (e) {
+                console.error(e);
+                alert("Gagal menarik data. Pastikan Web App anda di-deploy dengan akses 'Anyone'.");
+            } finally {
+                btn.disabled = false;
+                icon.innerHTML = "🔄";
+            }
+        }
+
+        function clearAllData() {
+            if (confirm("Padam data dari aplikasi sahaja? (Data di Cloud selamat)")) {
+                data = {};
+                activeClass = null;
+                localStorage.removeItem('expenseData');
+                localStorage.removeItem('activeClass');
+                updateUI();
+            }
+        }
+
+        function showAddClassPrompt() {
+            document.getElementById('class-modal').classList.remove('hidden');
+            document.getElementById('new-class-name').focus();
+        }
+
+        function closeClassModal() {
+            document.getElementById('class-modal').classList.add('hidden');
+            document.getElementById('new-class-name').value = '';
+        }
+
+        function addNewClass() {
+            const name = document.getElementById('new-class-name').value.trim();
+            if (!name) return;
+            if (data[name]) { alert("Kelas ini sudah wujud."); return; }
+            data[name] = [];
+            activeClass = name;
+            saveDataLocally();
+            closeClassModal();
+            updateUI();
+        }
+
+        function setActiveClass(className) {
+            activeClass = className;
+            saveDataLocally();
+            updateUI();
+        }
+
+        async function addItem() {
+            const nameInput = document.getElementById('item-name');
+            const amountInput = document.getElementById('item-amount');
+            const saveBtn = document.getElementById('save-btn');
+            const statusText = document.getElementById('sync-status');
+            
+            const name = nameInput.value.trim();
+            const amount = parseFloat(amountInput.value);
+
+            if (!name || isNaN(amount) || amount <= 0) {
+                alert("Sila masukkan maklumat yang sah.");
+                return;
+            }
+
+            const payload = { kelas: activeClass, name: name, amount: amount };
+            
+            data[activeClass].push({ name, amount });
+            saveDataLocally();
+            nameInput.value = '';
+            amountInput.value = '';
+            updateUI();
+
+            if (SCRIPT_URL) {
+                saveBtn.disabled = true;
+                saveBtn.innerHTML = `<div class="loading-spinner"></div> <span>Menghantar...</span>`;
+                statusText.innerText = "Menghantar ke Google Sheets...";
+
+                try {
+                    await fetch(SCRIPT_URL, {
+                        method: 'POST',
+                        mode: 'no-cors',
+                        cache: 'no-cache',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    statusText.innerText = "Berjaya dihantar!";
+                    setTimeout(() => statusText.innerText = "", 3000);
+                } catch (e) {
+                    statusText.innerText = "Gagal hantar ke Cloud.";
+                } finally {
+                    saveBtn.disabled = false;
+                    saveBtn.innerHTML = `<span>Simpan & Hantar</span>`;
+                }
+            }
+        }
+
+        function removeItem(index) {
+            data[activeClass].splice(index, 1);
+            saveDataLocally();
+            updateUI();
+        }
+
+        function updateUI() {
+            const tabsContainer = document.getElementById('class-tabs-container');
+            const listContainer = document.getElementById('expense-list');
+            const printContainer = document.getElementById('print-data-container');
+            const grandTotalDisplay = document.getElementById('grand-total');
+            const subtotalDisplay = document.getElementById('class-subtotal');
+            const mainContent = document.getElementById('main-content');
+            const emptyState = document.getElementById('empty-state');
+            const classKeys = Object.keys(data);
+
+            if (classKeys.length === 0) {
+                mainContent.classList.add('hidden');
+                emptyState.classList.remove('hidden');
+                grandTotalDisplay.innerText = 'RM 0.00';
+                return;
+            } else {
+                mainContent.classList.remove('hidden');
+                emptyState.classList.add('hidden');
+            }
+
+            if (!activeClass || !data[activeClass]) activeClass = classKeys[0];
+            document.getElementById('active-class-title').innerText = activeClass;
+
+            tabsContainer.innerHTML = '';
+            classKeys.forEach(cls => {
+                const isActive = cls === activeClass;
+                const tab = document.createElement('div');
+                tab.onclick = () => setActiveClass(cls);
+                tab.className = `flex items-center gap-2 px-4 py-2 mb-2 rounded-t-xl font-bold text-sm cursor-pointer transition-all whitespace-nowrap ${
+                    isActive ? 'bg-white text-indigo-700 border-t-2 border-indigo-600' : 'text-gray-400 hover:bg-gray-200'
+                }`;
+                tab.innerHTML = `<span>${cls}</span>`;
+                tabsContainer.appendChild(tab);
+            });
+
+            listContainer.innerHTML = '';
+            let currentClassTotal = 0;
+            data[activeClass].forEach((item, idx) => {
+                currentClassTotal += item.amount;
+                const card = document.createElement('div');
+                card.className = 'flex justify-between items-center p-3 bg-white border border-gray-100 rounded-xl shadow-sm';
+                card.innerHTML = `<div><div class="text-sm font-semibold">${item.name}</div><div class="text-indigo-600 text-xs">RM ${item.amount.toFixed(2)}</div></div><button onclick="removeItem(${idx})" class="text-gray-300 hover:text-red-500 p-2">✕</button>`;
+                listContainer.appendChild(card);
+            });
+            subtotalDisplay.innerText = `Sub: RM ${currentClassTotal.toFixed(2)}`;
+
+            printContainer.innerHTML = '';
+            let grandTotal = 0;
+            classKeys.forEach(cls => {
+                let clsTotal = 0;
+                const section = document.createElement('div');
+                section.className = 'class-section mb-6';
+                let itemsHtml = '';
+                data[cls].forEach(item => {
+                    clsTotal += item.amount;
+                    grandTotal += item.amount;
+                    itemsHtml += `<div class="flex justify-between text-sm py-1 border-b border-gray-50"><span>${item.name}</span><span class="font-mono">RM ${item.amount.toFixed(2)}</span></div>`;
+                });
+                
+                section.innerHTML = `<div class="flex justify-between items-center bg-gray-50 px-3 py-2 rounded-lg mb-2"><span class="font-bold text-indigo-800">${cls}</span><span class="font-bold text-indigo-800">RM ${clsTotal.toFixed(2)}</span></div><div class="pl-4">${itemsHtml || '<div class="text-gray-300 italic text-xs">Tiada rekod</div>'}</div>`;
+                printContainer.appendChild(section);
+            });
+
+            grandTotalDisplay.innerText = `RM ${grandTotal.toLocaleString(undefined, {minimumFractionDigits: 2})}`;
+            document.getElementById('print-date').innerText = new Date().toLocaleString('ms-MY');
+        }
+
+        updateUI();
+    </script>
+</body>
+</html>
